@@ -22,3 +22,30 @@ CREATE TABLE IF NOT EXISTS endpoints (
 
 -- Partial index for active endpoints to optimize scheduler queries
 CREATE INDEX IF NOT EXISTS idx_endpoints_active ON endpoints(id) WHERE is_active = TRUE;
+
+CREATE TABLE IF NOT EXISTS monitoring_history (
+    id BIGSERIAL PRIMARY KEY,
+
+    endpoint_id INTEGER NOT NULL
+        REFERENCES endpoints(id)
+        ON DELETE CASCADE,
+
+    status VARCHAR(10) NOT NULL
+        CHECK (status IN ('up', 'down')),
+
+    status_code INTEGER,
+
+    response_time_ms INTEGER,
+
+    checked_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    error_type VARCHAR(50),
+
+    error TEXT
+);
+
+CREATE INDEX idx_history_endpoint_checked
+ON monitoring_history (endpoint_id, checked_at DESC);
+
+CREATE INDEX idx_history_checked_at
+ON monitoring_history (checked_at DESC);

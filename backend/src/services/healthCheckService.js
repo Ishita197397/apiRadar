@@ -1,11 +1,6 @@
+import pool from "../config/db.js";
 export const checkEndpoint = async (endpoint) => {
-  const {
-    id,
-    url,
-    method,
-    expected_status_code,
-    timeout_ms,
-  } = endpoint;
+  const { id, url, method, expected_status_code, timeout_ms } = endpoint;
 
   const checkedAt = new Date();
   const startTime = Date.now();
@@ -46,7 +41,6 @@ export const checkEndpoint = async (endpoint) => {
       errorType = "http_error";
       errorMessage = `Expected HTTP ${expectedStatusCode}, received HTTP ${statusCode}`;
     }
-
   } catch (error) {
     status = "down";
 
@@ -57,13 +51,25 @@ export const checkEndpoint = async (endpoint) => {
       errorType = "network_error";
       errorMessage = error.message;
     }
-
   } finally {
     clearTimeout(timeout);
   }
 
   const responseTimeMs = Date.now() - startTime;
-
+  await pool.query(
+    `INSERT INTO monitoring_history
+   (endpoint_id, status, status_code, response_time_ms, checked_at, error_type, error)
+   VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    [
+      id,
+      status,
+      statusCode,
+      responseTimeMs,
+      checkedAt,
+      errorType,
+      errorMessage,
+    ],
+  );
   return {
     endpoint_id: id,
     status,
