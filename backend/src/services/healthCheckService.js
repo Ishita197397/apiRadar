@@ -1,4 +1,28 @@
 import pool from "../config/db.js";
+import dns from "dns";
+
+const isPrivateIP = (rawIp) => {
+  const ip = String(rawIp || "").toLowerCase().replace(/^\[|\]$/g, "");
+  const normalized = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  if (
+    normalized === "localhost" ||
+    normalized === "127.0.0.1" ||
+    normalized === "0.0.0.0" ||
+    normalized === "::1" ||
+    normalized.startsWith("10.") ||
+    normalized.startsWith("192.168.") ||
+    normalized.startsWith("169.254.") ||
+    normalized.startsWith("127.") ||
+    normalized.startsWith("fc") ||
+    normalized.startsWith("fd") ||
+    normalized.startsWith("fe80:") ||
+    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(normalized)
+  ) {
+    return true;
+  }
+  return false;
+};
+
 export const checkEndpoint = async (endpoint) => {
   const { id, url, method, expected_status_code, timeout_ms } = endpoint;
 
@@ -14,7 +38,6 @@ export const checkEndpoint = async (endpoint) => {
   let errorType = null;
 
   const controller = new AbortController();
-
   let timedOut = false;
 
   const timeout = setTimeout(() => {
@@ -28,29 +51,23 @@ export const checkEndpoint = async (endpoint) => {
       throw new Error("Only HTTP and HTTPS URLs are supported");
     }
 
-    const hostname = parsedUrl.hostname.toLowerCase();
-    const isPrivateIP = (
-      hostname === "localhost" ||
-      hostname === "127.0.0.1" ||
-      hostname === "0.0.0.0" ||
-      hostname === "::1" ||
-      hostname.startsWith("10.") ||
-      hostname.startsWith("192.168.") ||
-      hostname.startsWith("169.254.") ||
-      /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(hostname)
-    );
-
-    if (isPrivateIP) {
+    if (isPrivateIP(parsedUrl.hostname)) {
       throw new Error("Requests to private, internal, or loopback network addresses are prohibited (SSRF prevention)");
+    }
+
+    // Resolve DNS to verify IP is not private
+    const dnsLookup = await dns.promises.lookup(parsedUrl.hostname);
+    if (isPrivateIP(dnsLookup.address)) {
+      throw new Error("Resolved IP address points to a private or internal network (SSRF prevention)");
     }
 
     const response = await fetch(url, {
       method: method || "GET",
       signal: controller.signal,
+      redirect: 'error', // Block redirects to prevent SSRF redirect bypasses
     });
 
     statusCode = response.status;
-
     status = statusCode === expectedStatusCode ? "up" : "down";
 
     if (status === "down") {

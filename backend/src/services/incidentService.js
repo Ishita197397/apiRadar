@@ -15,6 +15,11 @@ export const handleIncidentDetection = async (endpoint, checkResult) => {
       'SELECT consecutive_failures, consecutive_slow_checks FROM endpoints WHERE id = $1 FOR UPDATE',
       [endpointId]
     );
+    if (epRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      console.warn(`[IncidentEngine] Endpoint ${endpointId} was deleted during check; skipping.`);
+      return;
+    }
     let { consecutive_failures, consecutive_slow_checks } = epRes.rows[0];
 
     const failureThreshold = failure_threshold || 3;

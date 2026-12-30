@@ -100,13 +100,27 @@ export const dispatchNotification = async (jobData) => {
       </div>
     `;
 
-    // Dispatch email (if configured via env or user preferences)
-    const recipientEmail = process.env.DEFAULT_ALERT_EMAIL;
-    await sendEmailNotification({ recipientEmail, subject, htmlContent }).catch((e) => {
-      console.error('Email delivery error:', e.message);
-    });
+    // Dispatch email to monitor owner (skip cleanly if SMTP is not configured)
+    const userRes = await client.query('SELECT email FROM users WHERE id = $1', [endpoint.user_id]);
+    const recipientEmail = userRes.rows[0]?.email || process.env.DEFAULT_ALERT_EMAIL;
+    const smtpConfigured = Boolean(
+      process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS
+    );
 
-    // Dispatch webhook (if configured on endpoint or user)
+    const deliveryErrors = [];
+
+    if (smtpConfigured) {
+      await sendEmailNotification({ recipientEmail, subject, htmlContent }).catch((e) => {
+        console.error('Email delivery error:', e.message);
+        deliveryErrors.push(`email: ${e.message}`);
+      });
+    } else {
+      console.log(
+        '[Notification] SMTP credentials not configured (SMTP_HOST/SMTP_USER/SMTP_PASS); skipping email delivery.'
+      );
+    }
+
+    // Dispatch webhook (if configured on endpoint or env)
     const webhookUrl = endpoint.webhook_url || process.env.DEFAULT_WEBHOOK_URL;
     if (webhookUrl) {
       await sendWebhookNotification(webhookUrl, {
@@ -123,7 +137,13 @@ export const dispatchNotification = async (jobData) => {
         timestamp,
       }).catch((e) => {
         console.error('Webhook delivery error:', e.message);
+        deliveryErrors.push(`webhook: ${e.message}`);
       });
+    }
+
+    // Rethrow so BullMQ applies configured retry/backoff attempts
+    if (deliveryErrors.length > 0) {
+      throw new Error(`Notification delivery failed (${deliveryErrors.join('; ')})`);
     }
 
   } finally {
