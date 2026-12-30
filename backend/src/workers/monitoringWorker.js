@@ -3,6 +3,7 @@ import { Worker } from 'bullmq';
 import redis from '../config/redis.js';
 import pool from '../config/db.js';
 import { checkEndpoint } from '../services/healthCheckService.js';
+import { handleIncidentDetection } from '../services/incidentService.js';
 
 const worker = new Worker(
   'monitoring',
@@ -24,6 +25,9 @@ const worker = new Worker(
 
     const checkResult = await checkEndpoint(endpoint);
     console.log(`[Worker] Check completed for ${endpoint.url}: status=${checkResult.status}, latency=${checkResult.response_time_ms}ms`);
+
+    // Run incident detection engine
+    await handleIncidentDetection(endpoint, checkResult);
 
     return checkResult;
   },
