@@ -1,14 +1,16 @@
 import pool from '../config/db.js';
+import { notificationQueue } from '../queues/notificationQueue.js';
 
 export const handleIncidentDetection = async (endpoint, checkResult) => {
   const { id: endpointId, failure_threshold, latency_threshold_ms, latency_failure_threshold } = endpoint;
   const { status, response_time_ms, error } = checkResult;
 
   const client = await pool.connect();
+  let eventsToNotify = []; // Queue notification events to emit after transaction commit
+
   try {
     await client.query('BEGIN');
 
-    // 1. Fetch current endpoint failure and slow check state with row lock
     const epRes = await client.query(
       'SELECT consecutive_failures, consecutive_slow_checks FROM endpoints WHERE id = $1 FOR UPDATE',
       [endpointId]
@@ -24,7 +26,7 @@ export const handleIncidentDetection = async (endpoint, checkResult) => {
     // ==========================================
     if (status === 'down') {
       consecutive_failures += 1;
-      consecutive_slow_checks = 0; // Reset slow checks on outage
+      consecutive_slow_checks = 0;
 
       await client.query(
         'UPDATE endpoints SET consecutive_failures = $1, consecutive_slow_checks = $2 WHERE id = $3',
@@ -32,21 +34,26 @@ export const handleIncidentDetection = async (endpoint, checkResult) => {
       );
 
       if (consecutive_failures >= failureThreshold) {
-        // Check if ongoing OUTAGE incident already exists
         const incRes = await client.query(
           "SELECT id FROM incidents WHERE endpoint_id = $1 AND incident_type = 'OUTAGE' AND status = 'ONGOING'",
           [endpointId]
         );
 
         if (incRes.rows.length === 0) {
-          // Create new OUTAGE incident
-          await client.query(
+          const newInc = await client.query(
             `INSERT INTO incidents (endpoint_id, incident_type, status, last_observed_at, details)
-             VALUES ($1, 'OUTAGE', 'ONGOING', NOW(), $2)`,
+             VALUES ($1, 'OUTAGE', 'ONGOING', NOW(), $2)
+             RETURNING id, incident_type`,
             [endpointId, error || 'Endpoint is down']
           );
+          eventsToNotify.push({
+            eventType: 'INCIDENT_CREATED',
+            incidentId: newInc.rows[0].id,
+            endpointId,
+            incidentType: 'OUTAGE',
+            timestamp: new Date().toISOString(),
+          });
         } else {
-          // Update existing ongoing incident timestamp
           await client.query(
             "UPDATE incidents SET last_observed_at = NOW(), details = $1 WHERE id = $2",
             [error || 'Endpoint is down', incRes.rows[0].id]
@@ -54,18 +61,28 @@ export const handleIncidentDetection = async (endpoint, checkResult) => {
         }
       }
     } else {
-      // Recovery from Outage
       consecutive_failures = 0;
       await client.query(
         'UPDATE endpoints SET consecutive_failures = $1 WHERE id = $2',
         [consecutive_failures, endpointId]
       );
 
-      // Resolve ongoing OUTAGE incident
-      await client.query(
-        "UPDATE incidents SET status = 'RESOLVED', resolved_at = NOW() WHERE endpoint_id = $1 AND incident_type = 'OUTAGE' AND status = 'ONGOING'",
+      const resolvedInc = await client.query(
+        `UPDATE incidents 
+         SET status = 'RESOLVED', resolved_at = NOW() 
+         WHERE endpoint_id = $1 AND incident_type = 'OUTAGE' AND status = 'ONGOING'
+         RETURNING id, incident_type`,
         [endpointId]
       );
+      if (resolvedInc.rows.length > 0) {
+        eventsToNotify.push({
+          eventType: 'INCIDENT_RESOLVED',
+          incidentId: resolvedInc.rows[0].id,
+          endpointId,
+          incidentType: 'OUTAGE',
+          timestamp: new Date().toISOString(),
+        });
+      }
     }
 
     // ==========================================
@@ -86,11 +103,19 @@ export const handleIncidentDetection = async (endpoint, checkResult) => {
           );
 
           if (latIncRes.rows.length === 0) {
-            await client.query(
+            const newLatInc = await client.query(
               `INSERT INTO incidents (endpoint_id, incident_type, status, last_observed_at, details)
-               VALUES ($1, 'HIGH_LATENCY', 'ONGOING', NOW(), $2)`,
+               VALUES ($1, 'HIGH_LATENCY', 'ONGOING', NOW(), $2)
+               RETURNING id, incident_type`,
               [endpointId, `High latency: ${response_time_ms}ms (threshold: ${latencyThreshold}ms)`]
             );
+            eventsToNotify.push({
+              eventType: 'INCIDENT_CREATED',
+              incidentId: newLatInc.rows[0].id,
+              endpointId,
+              incidentType: 'HIGH_LATENCY',
+              timestamp: new Date().toISOString(),
+            });
           } else {
             await client.query(
               "UPDATE incidents SET last_observed_at = NOW(), details = $1 WHERE id = $2",
@@ -99,21 +124,40 @@ export const handleIncidentDetection = async (endpoint, checkResult) => {
           }
         }
       } else {
-        // Recovery from High Latency
         consecutive_slow_checks = 0;
         await client.query(
           'UPDATE endpoints SET consecutive_slow_checks = $1 WHERE id = $2',
           [consecutive_slow_checks, endpointId]
         );
 
-        await client.query(
-          "UPDATE incidents SET status = 'RESOLVED', resolved_at = NOW() WHERE endpoint_id = $1 AND incident_type = 'HIGH_LATENCY' AND status = 'ONGOING'",
+        const resolvedLatInc = await client.query(
+          `UPDATE incidents 
+           SET status = 'RESOLVED', resolved_at = NOW() 
+           WHERE endpoint_id = $1 AND incident_type = 'HIGH_LATENCY' AND status = 'ONGOING'
+           RETURNING id, incident_type`,
           [endpointId]
         );
+        if (resolvedLatInc.rows.length > 0) {
+          eventsToNotify.push({
+            eventType: 'INCIDENT_RESOLVED',
+            incidentId: resolvedLatInc.rows[0].id,
+            endpointId,
+            incidentType: 'HIGH_LATENCY',
+            timestamp: new Date().toISOString(),
+          });
+        }
       }
     }
 
     await client.query('COMMIT');
+
+    // Enqueue notification jobs AFTER successful commit to prevent phantom events
+    for (const evt of eventsToNotify) {
+      await notificationQueue.add(evt.eventType, evt, {
+        jobId: `${evt.eventType.toLowerCase()}-${evt.incidentId}-${Date.now()}`
+      });
+    }
+
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('Error in incident detection engine:', err);
