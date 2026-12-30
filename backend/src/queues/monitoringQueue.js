@@ -7,7 +7,7 @@ export const monitoringQueue = new Queue('monitoring', {
     attempts: 3,
     backoff: {
       type: 'exponential',
-      latancy: 1000,
+      delay: 1000,
     },
     removeOnComplete: {
       age: 86400, // keep completed jobs for 24 hours

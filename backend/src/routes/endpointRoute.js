@@ -1,7 +1,12 @@
 import { createEndpoint, getEndpoints , getEndpointById,updateEndpoint, toggleEndpoint, deleteEndpoint } from "../controllers/endpointController.js"; 
+import { authenticateApiKey } from '../middleware/authMiddleware.js';
 import express from 'express';
 
 const endpointRouter=express.Router();
+
+// Apply API key authentication middleware to all endpoint routes
+endpointRouter.use(authenticateApiKey);
+
 // create new endpoint 
 endpointRouter.post('/', createEndpoint);
 // get all the endpoints
