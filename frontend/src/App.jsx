@@ -1,77 +1,106 @@
 import { useState } from 'react';
-import { AuthModal } from './components/AuthModal';
-import { Dashboard } from './components/Dashboard';
-import { LandingPage } from './components/LandingPage';
+import LandingPage from './components/LandingPage.jsx';
+import Dashboard from './components/Dashboard.jsx';
+import { apiClient } from './lib/api.js';
 
-export function App() {
+export default function App() {
   const [token, setToken] = useState(() => localStorage.getItem('apiradar_token'));
   const [user, setUser] = useState(() => {
-    const raw = localStorage.getItem('apiradar_user');
-    if (!raw) return null;
     try {
-      return JSON.parse(raw);
+      return JSON.parse(localStorage.getItem('apiradar_user') || 'null');
     } catch {
       return null;
     }
   });
+  const [view, setView] = useState(() => (localStorage.getItem('apiradar_token') ? 'live' : 'landing'));
+  const [authOpen, setAuthOpen] = useState(false);
 
-  const [view, setView] = useState(() => (token ? 'live' : 'landing'));
-  const [authModalOpen, setAuthModalOpen] = useState(false);
-
-  const handleAuthSuccess = (newToken, newUser) => {
-    localStorage.setItem('apiradar_token', newToken);
-    localStorage.setItem('apiradar_user', JSON.stringify(newUser));
-    setToken(newToken);
-    setUser(newUser);
-    setAuthModalOpen(false);
-    setView('live');
-  };
-
-  const handleLogout = () => {
+  function signOut() {
     localStorage.removeItem('apiradar_token');
     localStorage.removeItem('apiradar_user');
     setToken(null);
     setUser(null);
     setView('landing');
-  };
+  }
+
+  function onAuthSuccess(result) {
+    localStorage.setItem('apiradar_token', result.token);
+    localStorage.setItem('apiradar_user', JSON.stringify(result.user));
+    setToken(result.token);
+    setUser(result.user);
+    setAuthOpen(false);
+    setView('live');
+  }
 
   return (
     <>
+      <div className="radar-backdrop" aria-hidden="true" />
       {view === 'landing' ? (
         <LandingPage
-          onStartMonitoring={() => {
-            if (token) setView('live');
-            else setAuthModalOpen(true);
-          }}
-          onExploreDashboard={() => {
-            if (token) setView('live');
-            else setView('demo');
-          }}
+          onStartMonitoring={() => token ? setView('live') : setAuthOpen(true)}
+          onViewDemo={() => setView('demo')}
         />
       ) : (
         <Dashboard
-          mode={view === 'live' ? 'live' : 'demo'}
+          mode={view}
           token={token}
           user={user}
-          onBackToLanding={() => setView('landing')}
-          onRequestAuth={() => setAuthModalOpen(true)}
-          onLogout={handleLogout}
-          onSwitchToDemo={() => setView('demo')}
+          onLogout={signOut}
+          onBack={() => setView('landing')}
+          onRequestAuth={() => setAuthOpen(true)}
+          onSwitchDemo={() => setView('demo')}
         />
       )}
-
-      <AuthModal
-        isOpen={authModalOpen}
-        initialMode="login"
-        onClose={() => setAuthModalOpen(false)}
-        onSuccess={handleAuthSuccess}
-        onEnterDemo={() => {
-          setAuthModalOpen(false);
-          setView('demo');
-        }}
-      />
+      {authOpen && (
+        <AuthDialog
+          onClose={() => setAuthOpen(false)}
+          onSuccess={onAuthSuccess}
+          onEnterDemo={() => { setAuthOpen(false); setView('demo'); }}
+        />
+      )}
     </>
   );
 }
 
-export default App;
+function AuthDialog({ onClose, onSuccess, onEnterDemo }) {
+  const [mode, setMode] = useState('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function submit(event) {
+    event.preventDefault();
+    setError('');
+    setBusy(true);
+    try {
+      const result = mode === 'signup'
+        ? await apiClient.signup(email.trim(), password)
+        : await apiClient.login(email.trim(), password);
+      onSuccess(result);
+    } catch (requestError) {
+      setError(requestError instanceof Error ? requestError.message : 'Unable to authenticate.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
+      <section className="dialog auth-dialog" role="dialog" aria-modal="true" aria-labelledby="auth-heading">
+        <button className="dialog-close" onClick={onClose} aria-label="Close">×</button>
+        <p className="eyebrow">APIRADAR ACCOUNT</p>
+        <h2 id="auth-heading">{mode === 'signup' ? 'Create your account' : 'Welcome back'}</h2>
+        <p className="muted">Sign in to manage your API monitors.</p>
+        <form className="form-stack" onSubmit={submit}>
+          <label>Email<input type="email" autoComplete="email" value={email} onChange={(event) => setEmail(event.target.value)} required /></label>
+          <label>Password<input type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} value={password} onChange={(event) => setPassword(event.target.value)} minLength={mode === 'signup' ? 6 : undefined} required /></label>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          <button className="button button-primary full-width" type="submit" disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Sign in'}</button>
+        </form>
+        <div className="auth-switch"><span>{mode === 'signup' ? 'Already have an account?' : 'New to apiRadar?'}</span><button className="text-link" onClick={() => { setMode(mode === 'signup' ? 'login' : 'signup'); setError(''); }}>{mode === 'signup' ? 'Sign in' : 'Create account'}</button></div>
+        <button className="text-link demo-entry" onClick={onEnterDemo}>Explore the interactive demo</button>
+      </section>
+    </div>
+  );
+}

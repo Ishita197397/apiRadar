@@ -18,71 +18,40 @@ export function setApiBaseUrl(url) {
 
 async function request(path, options = {}, token = null) {
   const baseUrl = getApiBaseUrl();
-  const headers = {
-    'Content-Type': 'application/json',
-    ...(options.headers || {}),
-  };
+  const headers = { 'Content-Type': 'application/json', ...(options.headers || {}) };
+  if (token) headers.Authorization = `Bearer ${token}`;
 
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-
-  let res;
+  let response;
   try {
-    res = await fetch(`${baseUrl}${path}`, {
-      ...options,
-      headers,
-    });
+    response = await fetch(`${baseUrl}${path}`, { ...options, headers });
   } catch {
-    throw new ApiError(
-      `Unable to reach apiRadar backend at ${baseUrl}. Ensure the server is running.`,
-      0
-    );
+    throw new ApiError(`Unable to reach apiRadar backend at ${baseUrl}. Ensure the server is running.`, 0);
   }
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new ApiError(data.message || `Request failed with HTTP ${res.status}`, res.status);
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new ApiError(data.message || `Request failed with HTTP ${response.status}`, response.status);
   }
   return data;
 }
 
 export const apiClient = {
   health: () => request('/health'),
-
   signup: (email, password) =>
-    request('/auth/signup', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    }),
-
+    request('/auth/signup', { method: 'POST', body: JSON.stringify({ email, password }) }),
   login: (email, password) =>
-    request('/auth/login', {
-      method: 'POST',
-      body: JSON.stringify({ email, password }),
-    }),
-
-  getEndpoints: (token) => request('/endpoints', { method: 'GET' }, token),
-
+    request('/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) }),
+  getEndpoints: (token) => request('/endpoints', {}, token),
   createEndpoint: (token, payload) =>
     request('/endpoints', { method: 'POST', body: JSON.stringify(payload) }, token),
-
   updateEndpoint: (token, id, payload) =>
     request(`/endpoints/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }, token),
-
   toggleEndpoint: (token, id, isActive) =>
-    request(
-      `/endpoints/${id}/status`,
-      { method: 'PATCH', body: JSON.stringify({ is_active: isActive }) },
-      token
-    ),
-
-  deleteEndpoint: (token, id) =>
-    request(`/endpoints/${id}`, { method: 'DELETE' }, token),
-
-  getEndpointHistory: (token, id) =>
-    request(`/endpoints/${id}/history`, { method: 'GET' }, token),
-
-  getEndpointIncidents: (token, id) =>
-    request(`/endpoints/${id}/incidents`, { method: 'GET' }, token),
+    request(`/endpoints/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_active: isActive }),
+    }, token),
+  deleteEndpoint: (token, id) => request(`/endpoints/${id}`, { method: 'DELETE' }, token),
+  getEndpointHistory: (token, id) => request(`/endpoints/${id}/history`, {}, token),
+  getEndpointIncidents: (token, id) => request(`/endpoints/${id}/incidents`, {}, token),
 };
