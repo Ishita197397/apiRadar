@@ -3,7 +3,9 @@ import cors from "cors";
 import "dotenv/config";
 import endpointRouter from "./src/routes/endpointRoute.js";
 import authRouter from "./src/routes/authRoute.js";
-
+import "./src/scheduler.js";
+import "./src/workers/monitoringWorker.js";
+import "./src/workers/notificationWorker.js";
 const app = express();
 const PORT = process.env.PORT || 3000;
 
