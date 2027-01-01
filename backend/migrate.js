@@ -16,6 +16,7 @@ async function runMigration() {
 		console.log('Database migration completed successfully!');
 	} catch (err) {
 		console.error('Migration failed:', err);
+		process.exitCode = 1;
 	} finally {
 		await pool.end();
 	}

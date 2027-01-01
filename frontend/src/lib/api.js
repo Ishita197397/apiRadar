@@ -1,4 +1,10 @@
-const DEFAULT_API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:5000/api';
+function normalizeApiBase(url) {
+  const cleaned = String(url || '').trim().replace(/\/+$/, '');
+  if (!cleaned) return 'http://localhost:5000/api';
+  return cleaned.endsWith('/api') ? cleaned : `${cleaned}/api`;
+}
+
+const DEFAULT_API_BASE = normalizeApiBase(import.meta.env.VITE_API_URL || 'http://localhost:5000/api');
 
 export class ApiError extends Error {
   constructor(message, status) {
@@ -9,11 +15,12 @@ export class ApiError extends Error {
 }
 
 export function getApiBaseUrl() {
-  return localStorage.getItem('apiradar_api_base') || DEFAULT_API_BASE;
+  const saved = localStorage.getItem('apiradar_api_base');
+  return saved ? normalizeApiBase(saved) : DEFAULT_API_BASE;
 }
 
 export function setApiBaseUrl(url) {
-  localStorage.setItem('apiradar_api_base', url.replace(/\/+$/, ''));
+  localStorage.setItem('apiradar_api_base', normalizeApiBase(url));
 }
 
 async function request(path, options = {}, token = null) {
