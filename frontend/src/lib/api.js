@@ -1,5 +1,18 @@
 const DEFAULT_API_BASE = import.meta.env.VITE_API_URL || 'https://apiradar-umog.onrender.com/api';
 
+function normalizeApiBaseUrl(url) {
+  const baseUrl = new URL(url.trim(), window.location.origin);
+  const pathname = baseUrl.pathname.replace(/\/+$/, '');
+
+  if (!pathname || pathname === '/') {
+    baseUrl.pathname = '/api';
+  } else {
+    baseUrl.pathname = pathname;
+  }
+
+  return baseUrl.toString().replace(/\/+$/, '');
+}
+
 export class ApiError extends Error {
   constructor(message, status) {
     super(message);
@@ -9,11 +22,11 @@ export class ApiError extends Error {
 }
 
 export function getApiBaseUrl() {
-  return localStorage.getItem('apiradar_api_base') || DEFAULT_API_BASE;
+  return normalizeApiBaseUrl(localStorage.getItem('apiradar_api_base') || DEFAULT_API_BASE);
 }
 
 export function setApiBaseUrl(url) {
-  localStorage.setItem('apiradar_api_base', url.replace(/\/+$/, ''));
+  localStorage.setItem('apiradar_api_base', normalizeApiBaseUrl(url));
 }
 
 async function request(path, options = {}, token = null) {
